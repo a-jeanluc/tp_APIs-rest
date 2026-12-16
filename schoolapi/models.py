@@ -1,60 +1,41 @@
-from typing import Annotated, Literal
+"""Objets métier indépendants de FastAPI et de SQLite."""
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, get_args
 
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-Hour = Annotated[str, Field(pattern=r"^([01][0-9]|2[0-3]):[0-5][0-9]$")]
 Day = Literal["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+DAYS = get_args(Day)  # Même ordre que datetime.weekday(), lundi = 0.
 
 
-class SchoolCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    nom: Name
-
-
-class School(SchoolCreate):
+@dataclass
+class School:
     school_id: int
+    nom: str
 
 
-class Schedule(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+@dataclass
+class Schedule:
     jour: Day
-    arrivee: Hour | None
-    depart: Hour | None
+    arrivee: str | None
+    depart: str | None
 
-    @model_validator(mode="after")
-    def check_hours(self):
-        if (self.arrivee is None) != (self.depart is None):
-            raise ValueError("Renseigner les deux heures ou laisser les deux à null.")
-        if self.arrivee is not None and self.arrivee >= self.depart:
-            raise ValueError("Le départ doit suivre l'arrivée.")
-        return self
+    def includes(self, hour: str) -> bool:
+        """Les heures au format HH:MM se comparent dans l'ordre chronologique."""
+        if self.arrivee is None or self.depart is None:
+            return False
+        return self.arrivee <= hour < self.depart
 
 
-class StudentCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    nom: Name
-    prenom: Name
-    planning: list[Schedule] = Field(min_length=7, max_length=7)
-
-    @model_validator(mode="after")
-    def unique_days(self):
-        if len({slot.jour for slot in self.planning}) != 7:
-            raise ValueError("Chaque jour doit apparaître une seule fois.")
-        return self
-
-
-class Student(StudentCreate):
+@dataclass
+class Student:
+    student_id: int
     school_id: int
-    student_id: int
-
-
-class StudentInfo(BaseModel):
-    student_id: int
     nom: str
     prenom: str
+    planning: list[Schedule]
 
-
-class Attendance(BaseModel):
-    nombre: int
-    etudiants: list[StudentInfo]
+    def is_present(self, now: datetime) -> bool:
+        day = DAYS[now.weekday()]
+        slot = next(s for s in self.planning if s.jour == day)
+        return slot.includes(now.strftime("%H:%M"))

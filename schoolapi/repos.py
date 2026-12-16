@@ -1,10 +1,9 @@
-import json
 from sqlite3 import Connection
 
-from .models import School, Student, StudentCreate
+from .models import Schedule, School, Student
 
 
-class Repository:
+class SchoolRepository:
     def __init__(self, db: Connection):
         self.db = db
 
@@ -17,18 +16,49 @@ class Repository:
         query = "SELECT 1 FROM schools WHERE school_id = ?"
         return self.db.execute(query, (school_id,)).fetchone() is not None
 
-    def add_student(self, school_id: int, data: StudentCreate) -> Student:
-        values = data.model_dump()
+
+class StudentRepository:
+    def __init__(self, db: Connection):
+        self.db = db
+
+    def add_student(
+        self, school_id: int, nom: str, prenom: str, planning: list[Schedule]
+    ) -> Student:
+        if len(planning) != 7:
+            raise ValueError("Le planning doit contenir sept jours.")
+
+        # Une erreur sur un horaire annule aussi la création de l'étudiant.
         with self.db:
             row = self.db.execute(
-                "INSERT INTO students(school_id, nom, prenom, planning) VALUES (?, ?, ?, ?)",
-                (school_id, data.nom, data.prenom, json.dumps(values["planning"])),
+                "INSERT INTO students(school_id, nom, prenom) VALUES (?, ?, ?)",
+                (school_id, nom, prenom),
             )
-        return Student(student_id=row.lastrowid, school_id=school_id, **values)
+            student_id = row.lastrowid
+            self.db.executemany(
+                "INSERT INTO schedules(student_id, jour, arrivee, depart) VALUES (?, ?, ?, ?)",
+                [(student_id, s.jour, s.arrivee, s.depart) for s in planning],
+            )
+        return Student(student_id, school_id, nom, prenom, planning)
 
-    def students(self, school_id: int) -> list[Student]:
+    def list_by_school(self, school_id: int) -> list[Student]:
         rows = self.db.execute(
-            "SELECT * FROM students WHERE school_id = ? ORDER BY student_id", (school_id,)
+            """
+            SELECT s.student_id, s.nom, s.prenom, h.jour, h.arrivee, h.depart
+            FROM students AS s
+            JOIN schedules AS h ON h.student_id = s.student_id
+            WHERE s.school_id = ?
+            ORDER BY s.student_id, h.rowid
+            """,
+            (school_id,),
         )
-        return [Student.model_validate({**row, "planning": json.loads(row["planning"])})
-                for row in rows]
+        # La jointure produit une ligne par jour. Regrouper par étudiant.
+        students: dict[int, Student] = {}
+        for row in rows:
+            student_id = row["student_id"]
+            if student_id not in students:
+                students[student_id] = Student(
+                    student_id, school_id, row["nom"], row["prenom"], []
+                )
+            slot = Schedule(row["jour"], row["arrivee"], row["depart"])
+            students[student_id].planning.append(slot)
+        return list(students.values())

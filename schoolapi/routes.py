@@ -1,49 +1,68 @@
 from datetime import datetime
-from sqlite3 import Connection
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import PositiveInt
 
-from .db import get_db
-from .models import Attendance, School, SchoolCreate, Student, StudentCreate
-from .repos import Repository
-from .service import attendance
+from .dependencies import get_service
+from .dtomodels import SchoolCreate, StudentCreate
+from .links import (
+    Index, LinkedAttendance, LinkedSchool, LinkedStudent, Resource, school_links,
+)
+from .service import SchoolService
 
-router = APIRouter(prefix="/school")
-
-
-def repository(db: Connection = Depends(get_db)):
-    return Repository(db)
-
-
-def existing_school(school_id: PositiveInt, repo: Repository = Depends(repository)):
-    if not repo.exists(school_id):
-        raise HTTPException(404, "École introuvable")
-    return repo
+router = APIRouter()
+Service = Annotated[SchoolService, Depends(get_service)]
+NOT_FOUND = {404: {"description": "École introuvable"}}
 
 
 def received_at(request: Request) -> datetime:
     return request.state.received_at
 
 
-@router.post("", status_code=201)
-def create_school(data: SchoolCreate, repo: Repository = Depends(repository)) -> School:
-    return repo.add_school(data.nom)
+@router.get("/", summary="Découvrir l'API")
+def index(request: Request) -> Index:
+    return Index(
+        name=request.app.title,
+        version=request.app.version,
+        resources=[
+            Resource(uri="school", url=request.url_for("create_school").path, method="POST")
+        ],
+    )
 
 
-@router.post("/{school_id}/student", status_code=201)
-def create_student(school_id: PositiveInt, data: StudentCreate,
-                   repo: Repository = Depends(existing_school)) -> Student:
-    return repo.add_student(school_id, data)
+@router.post("/school", status_code=201, summary="Créer une école",
+             response_description="École créée et actions disponibles")
+def create_school(request: Request, data: SchoolCreate, service: Service) -> LinkedSchool:
+    school = service.create_school(data)
+    return LinkedSchool(**school.model_dump(), resources=school_links(request, school.school_id))
 
 
-@router.get("/{school_id}/in")
-def students_in(school_id: PositiveInt, now: datetime = Depends(received_at),
-                repo: Repository = Depends(existing_school)) -> Attendance:
-    return attendance(repo.students(school_id), now, inside=True)
+@router.post("/school/{school_id}/student", status_code=201, responses=NOT_FOUND,
+             summary="Inscrire un étudiant", response_description="Étudiant inscrit")
+def create_student(
+    request: Request, school_id: PositiveInt, data: StudentCreate, service: Service
+) -> LinkedStudent:
+    """Fournir sept jours distincts et deux heures au format HH:MM ou deux valeurs null."""
+    student = service.create_student(school_id, data)
+    return LinkedStudent(**student.model_dump(), resources=school_links(request, school_id))
 
 
-@router.get("/{school_id}/out")
-def students_out(school_id: PositiveInt, now: datetime = Depends(received_at),
-                 repo: Repository = Depends(existing_school)) -> Attendance:
-    return attendance(repo.students(school_id), now, inside=False)
+@router.get("/school/{school_id}/in", responses=NOT_FOUND, summary="Lister les présents",
+            response_description="Présents à la réception de la requête")
+def students_in(
+    request: Request, school_id: PositiveInt, service: Service, now: datetime = Depends(received_at)
+) -> LinkedAttendance:
+    """L'heure d'arrivée est incluse et l'heure de départ est exclue."""
+    result = service.attendance(school_id, now, inside=True)
+    return LinkedAttendance(**result.model_dump(), resources=school_links(request, school_id))
+
+
+@router.get("/school/{school_id}/out", responses=NOT_FOUND, summary="Lister les absents",
+            response_description="Absents à la réception de la requête")
+def students_out(
+    request: Request, school_id: PositiveInt, service: Service, now: datetime = Depends(received_at)
+) -> LinkedAttendance:
+    """Inclut les étudiants sans cours aujourd'hui, ceux qui ne sont pas arrivés et ceux déjà partis."""
+    result = service.attendance(school_id, now, inside=False)
+    return LinkedAttendance(**result.model_dump(), resources=school_links(request, school_id))
