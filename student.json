@@ -1,0 +1,41 @@
+{
+  "nom": "Martin",
+  "prenom": "Lina",
+  "planning": [
+    {
+      "jour": "lundi",
+      "arrivee": "08:00",
+      "depart": "17:00"
+    },
+    {
+      "jour": "mardi",
+      "arrivee": "08:00",
+      "depart": "17:00"
+    },
+    {
+      "jour": "mercredi",
+      "arrivee": "08:00",
+      "depart": "17:00"
+    },
+    {
+      "jour": "jeudi",
+      "arrivee": "08:00",
+      "depart": "17:00"
+    },
+    {
+      "jour": "vendredi",
+      "arrivee": "08:00",
+      "depart": "17:00"
+    },
+    {
+      "jour": "samedi",
+      "arrivee": null,
+      "depart": null
+    },
+    {
+      "jour": "dimanche",
+      "arrivee": null,
+      "depart": null
+    }
+  ]
+}
